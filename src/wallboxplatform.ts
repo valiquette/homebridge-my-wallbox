@@ -120,7 +120,7 @@ export default class wallboxPlatform implements DynamicPlatformPlugin {
 			}
 
 			//get signin & token
-			await this.getNewCredentials()
+			await this.getNewCredentials();
 			//get me
 			const me = await this.wallboxapi.me(this.token).catch((err: any) => {
 				this.log.error('Failed to get my info for build.');
@@ -358,7 +358,7 @@ export default class wallboxPlatform implements DynamicPlatformPlugin {
 				return 'Refreshed exsisting token';
 			}
 			if (refresh.status === 401) {
-				await this.getNewCredentials()
+				await this.getNewCredentials();
 			}
 			return 'Failed to refresh token';
 		} catch (err) {
@@ -390,7 +390,7 @@ export default class wallboxPlatform implements DynamicPlatformPlugin {
 	async startLiveUpdate(device: any) {
 		//check for duplicate call
 		const delta: any = new Date().getTime() - this.timeStamp;
-		const waitTime: number = 500
+		const waitTime: number = 500;
 		if (delta < waitTime) {
 			//calls within 1/2 sec will be skipped as duplicate
 			this.log.debug('Skipped new live update due to duplicate call, timestamp delta %s ms', delta);
@@ -411,7 +411,7 @@ export default class wallboxPlatform implements DynamicPlatformPlugin {
 		const startTime = new Date().getTime(); //live refresh start time
 		if (!this.liveUpdate) {
 			this.log.debug('Live update started');
-		this.liveUpdate = true;
+			this.liveUpdate = true;
 		}
 
 		clearInterval(this.lastInterval);
