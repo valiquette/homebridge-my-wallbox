@@ -1,5 +1,12 @@
 # Changes
 
+## 1.1.30
+update
+-  Bumped dependencies
+-  Code Cleanup
+-  Added suppport for node.js v26.
+-  Removed support for node.js v20.
+
 ## 1.1.29
 update
 -  Bumped dependencies

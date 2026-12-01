@@ -22,12 +22,6 @@ export default class lock {
 			this.log.info('Adding lock for %s charger ', device.name);
 			this.log.debug('create Lock Accessory %s', device.name);
 			lockAccessory = new this.platform.api.platformAccessory(device.name, uuid);
-			const lockService = new this.Service.LockMechanism(device.name, device.id);
-			lockService.addCharacteristic(this.Characteristic.Identifier);
-			lockService.addCharacteristic(this.Characteristic.StatusFault);
-			lockService.addCharacteristic(this.Characteristic.OutletInUse);
-			lockService.addCharacteristic(this.Characteristic.AccessoryIdentifier);
-			lockAccessory.addService(lockService);
 		} else {
 			this.log.debug('update Lock Accessory %s', device.name);
 		}
@@ -41,35 +35,46 @@ export default class lock {
 		  .setCharacteristic(this.Characteristic.HardwareRevision, config.part_number)
 		  .setCharacteristic(this.Characteristic.SoftwareRevision, PLUGIN_VERSION);
 
-		lockAccessory.getService(this.Service.LockMechanism)!
-		  .setCharacteristic(this.Characteristic.Name, device.name)
-		  .setCharacteristic(this.Characteristic.Identifier, device.serialNumber)
-		  .setCharacteristic(this.Characteristic.StatusFault, this.Characteristic.StatusFault.NO_FAULT)
-		  .setCharacteristic(this.Characteristic.OutletInUse, false)
-		  .setCharacteristic(this.Characteristic.AccessoryIdentifier, device.uniqueIdentifier);
-
-		return lockAccessory;
-	}
-
-	configureLockService(device: any, lockService: Service) {
-		this.log.debug('configured %s lock for %s', lockService.getCharacteristic(this.Characteristic.Name).value, device.name);
-		lockService.setCharacteristic(this.Characteristic.LockCurrentState, device.locked);
-		lockService.setCharacteristic(this.Characteristic.LockTargetState, device.locked);
+		let lockService: Service = lockAccessory.getService(this.Service.LockMechanism)!;
+		if(!lockService){
+			lockService = new this.Service.LockMechanism(device.name, device.id);
+			lockAccessory.addService(lockService);
+			lockService.addCharacteristic(this.Characteristic.Identifier);
+			lockService.addCharacteristic(this.Characteristic.StatusFault);
+			lockService.addCharacteristic(this.Characteristic.OutletInUse);
+			lockService.addCharacteristic(this.Characteristic.AccessoryIdentifier);
+			/*
+			lockService.getCharacteristic(this.Characteristic.LockCurrentState)
+				.onGet(this.getLockCurrentState.bind(this, device, lockService));
+			lockService.getCharacteristic(this.Characteristic.LockTargetState)
+				.onGet(this.getLockTargetState.bind(this, lockService))
+				.onSet(this.setLockTargetState.bind(this, lockService));
+				*/
+		}
+		lockService
+			.setCharacteristic(this.Characteristic.Name, device.name)
+			.setCharacteristic(this.Characteristic.Identifier, device.serialNumber)
+			.setCharacteristic(this.Characteristic.StatusFault, this.Characteristic.StatusFault.NO_FAULT)
+			.setCharacteristic(this.Characteristic.OutletInUse, false)
+			.setCharacteristic(this.Characteristic.AccessoryIdentifier, device.uniqueIdentifier)
+			.setCharacteristic(this.Characteristic.LockCurrentState, device.locked)
+			.setCharacteristic(this.Characteristic.LockTargetState, device.locked);
 		lockService.getCharacteristic(this.Characteristic.LockCurrentState)
 			.onGet(this.getLockCurrentState.bind(this, device, lockService));
 		lockService.getCharacteristic(this.Characteristic.LockTargetState)
 			.onGet(this.getLockTargetState.bind(this, lockService))
 			.onSet(this.setLockTargetState.bind(this, lockService));
 
+		return lockAccessory;
 	}
 
-	async getLockCurrentState(device: any, lockService: Service): Promise<CharacteristicValue> {
+	getLockCurrentState(device: any, lockService: Service): Promise<CharacteristicValue> {
 		this.platform.startLiveUpdate(device);
 		const currentValue: any = lockService.getCharacteristic(this.Characteristic.LockCurrentState).value;
 		return currentValue;
 	}
 
-	async getLockTargetState(lockService: Service): Promise<CharacteristicValue> {
+	getLockTargetState(lockService: Service): Promise<CharacteristicValue> {
 		const currentValue: any = lockService.getCharacteristic(this.Characteristic.LockTargetState).value;
 		return currentValue;
 	}
