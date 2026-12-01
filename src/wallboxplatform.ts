@@ -3,7 +3,7 @@
 
 'use strict';
 
-import { API, Characteristic, DynamicPlatformPlugin, Logging, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
+import { API, Characteristic, DynamicPlatformPlugin, HAPStatus, HapStatusError, Logging, PlatformAccessory, PlatformConfig, Service } from 'homebridge';
 import { PLATFORM_NAME, PLUGIN_NAME } from './settings.js';
 
 import wallboxAPI from './wallboxapi.js';
@@ -16,10 +16,12 @@ import control from './devices/control.js';
 import enumerations from './enumerations.js';
 
 
-export class wallboxPlatform implements DynamicPlatformPlugin {
+export default class wallboxPlatform implements DynamicPlatformPlugin {
 	[x: string]: any;
-	public readonly Service!: typeof Service;
-	public readonly Characteristic!: typeof Characteristic;
+	public readonly Service: typeof Service;
+	public readonly Characteristic: typeof Characteristic;
+	public readonly HAPStatus!: typeof HAPStatus;
+	public readonly HapStatusError: typeof HapStatusError;
 	public readonly accessories: PlatformAccessory[] = [];
 	constructor(
 		public readonly log: Logging,
@@ -28,20 +30,19 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 	) {
 		this.Service = api.hap.Service;
 		this.Characteristic = api.hap.Characteristic;
+		this.HapStatusError = api.hap.HapStatusError;
 		this.genUUID = api.hap.uuid.generate;
 
 		this.log.debug('Finished initializing platform:', config.name);
 
 		this.wallboxapi = new wallboxAPI(this);
-		this.lock = new lock(this);
+		this.enumeration = new enumerations();
 		this.battery = new battery(this);
 		this.sensor = new sensor(this);
 		this.basicSwitch = new basicSwitch(this);
 		this.outlet = new outlet(this);
 		this.control = new control(this);
-		this.enumeration = new enumerations();
-
-		this.timeStamp = new Date();
+		this.timeStamp = new Date().getTime();
 		this.email = config.email;
 		this.password = config.password;
 		this.token;
@@ -72,7 +73,6 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 		this.groupName = config.groupName;
 		this.locationMatch;
 		this.groupMatch;
-		this.accessories = [];
 		this.amps = [];
 		this.endTime = [];
 		if (this.showControls === 8) {
@@ -120,28 +120,7 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 			}
 
 			//get signin & token
-			const signin = await this.wallboxapi.signin(this.email, this.password).catch((err: any) => {
-				this.log.error('Failed to get signin.');
-				throw err;
-			});
-			this.log.debug('Found user ID %s', signin.data.attributes.user_id);
-			this.log.debug('Found token  %s********************%s', signin.data.attributes.token.substring(0, 35), signin.data.attributes.token.substring(signin.data.attributes.token.length - 35));
-			this.log.debug('Found refresh token  %s********************%s', signin.data.attributes.refresh_token.substring(0, 35), signin.data.attributes.refresh_token.substring(signin.data.attributes.refresh_token.length - 35));
-			this.userUid = signin.data.attributes.user_id;
-			this.token = signin.data.attributes.token;
-			this.refreshToken = signin.data.attributes.refresh_token;
-			this.ttl = signin.data.attributes.ttl;
-			this.ttlTime = Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000);
-			if (this.showUserMessages) {
-				this.log.info('Current time ', new Date(Date.now()).toLocaleString());
-				this.log.info('Token will expire on %s, %s minutes ', new Date(signin.data.attributes.ttl).toLocaleString(), Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000));
-				this.log.info('Refresh Token will expire on %s, %s days ', new Date(signin.data.attributes.refresh_token_ttl).toLocaleString(), Math.round((signin.data.attributes.refresh_token_ttl - Date.now()) / 24 / 60 / 60 / 1000));
-			} else {
-				this.log.debug('Current time ', new Date(Date.now()).toLocaleString());
-				this.log.debug('Token will expire on %s, %s minutes ', new Date(signin.data.attributes.ttl).toLocaleString(), Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000));
-				this.log.debug('Refresh Token will expire on %s, %s days ', new Date(signin.data.attributes.refresh_token_ttl).toLocaleString(), Math.round((signin.data.attributes.refresh_token_ttl - Date.now()) / 24 / 60 / 60 / 1000));
-			}
-
+			await this.getNewCredentials()
 			//get me
 			const me = await this.wallboxapi.me(this.token).catch((err: any) => {
 				this.log.error('Failed to get my info for build.');
@@ -206,11 +185,8 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 								this.api.registerPlatformAccessories(PLUGIN_NAME, PLATFORM_NAME, [lockAccessory]);
 							} else {
 								this.log.debug('Accessory exists, refreshing');
-								lockAccessory= new lock(this).createLockAccessory(chargerData, chargerConfig, uuid, this.accessories[index]);
-								//lockAccessory = this.lock.createLockAccessory(chargerData, chargerConfig, uuid, this.accessories[index]);
+								lockAccessory = new lock(this).createLockAccessory(chargerData, chargerConfig, uuid, this.accessories[index]);
 							}
-							const lockService = lockAccessory.getService(this.Service.LockMechanism);
-							this.lock.configureLockService(chargerData, lockService);
 
 							if (this.showBattery) {
 								const batteryService = this.battery.createBatteryService(chargerData);
@@ -328,9 +304,33 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 		}
 	}
 
-	async getNewToken(token: any) {
+	async getNewCredentials(){
+		const signin = await this.wallboxapi.signin(this.email, this.password).catch((err: any) => {
+			this.log.error('Failed to get signin.');
+			throw err;
+		});
+		this.log.debug('Found user ID %s', signin.data.attributes.user_id);
+		this.log.debug('Found token  %s********************%s', signin.data.attributes.token.substring(0, 35), signin.data.attributes.token.substring(signin.data.attributes.token.length - 35));
+		this.log.debug('Found refresh token  %s********************%s', signin.data.attributes.refresh_token.substring(0, 35), signin.data.attributes.refresh_token.substring(signin.data.attributes.refresh_token.length - 35));
+		this.userUid = signin.data.attributes.user_id;
+		this.token = signin.data.attributes.token;
+		this.refreshToken = signin.data.attributes.refresh_token;
+		this.ttl = signin.data.attributes.ttl;
+		this.ttlTime = Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000);
+		if (this.showUserMessages) {
+			this.log.info('Current time ', new Date(Date.now()).toLocaleString());
+			this.log.info('Token will expire on %s, %s minutes ', new Date(signin.data.attributes.ttl).toLocaleString(), Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000));
+			this.log.info('Refresh Token will expire on %s, %s days ', new Date(signin.data.attributes.refresh_token_ttl).toLocaleString(), Math.round((signin.data.attributes.refresh_token_ttl - Date.now()) / 24 / 60 / 60 / 1000));
+		} else {
+			this.log.debug('Current time ', new Date(Date.now()).toLocaleString());
+			this.log.debug('Token will expire on %s, %s minutes ', new Date(signin.data.attributes.ttl).toLocaleString(), Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000));
+			this.log.debug('Refresh Token will expire on %s, %s days ', new Date(signin.data.attributes.refresh_token_ttl).toLocaleString(), Math.round((signin.data.attributes.refresh_token_ttl - Date.now()) / 24 / 60 / 60 / 1000));
+		}
+	}
+
+	async getNewToken() {
 		try {
-			const refresh = await this.wallboxapi.refresh(token).catch((err: any) => {
+			const refresh = await this.wallboxapi.refresh(this.refreshToken).catch((err: any) => {
 				this.log.error('Failed to refresh token.');
 				throw err;
 			});
@@ -358,23 +358,7 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 				return 'Refreshed exsisting token';
 			}
 			if (refresh.status === 401) {
-				const signin = await this.wallboxapi.signin(this.email, this.password).catch((err: any) => {
-					this.log.error('Failed to get signin and get new token.');
-					throw err;
-				});
-				if (this.showUserMessages) {
-					this.log.info('New token %s********************%s', signin.data.attributes.token.substring(0, 35), signin.data.attributes.token.substring(signin.data.attributes.token.length - 35));
-					this.log.info('New refresh token  %s********************%s', signin.data.attributes.refresh_token.substring(0, 35), signin.data.attributes.refresh_token.substring(signin.data.attributes.refresh_token.length - 35));
-				} else {
-					this.log.debug('New token  %s********************%s', signin.data.attributes.token.substring(0, 35), signin.data.attributes.token.substring(signin.data.attributes.token.length - 35));
-					this.log.debug('New refresh token  %s********************%s', signin.data.attributes.refresh_token.substring(0, 35), signin.data.attributes.refresh_token.substring(signin.data.attributes.refresh_token.length - 35));
-				}
-				this.userUid = signin.data.attributes.user_id;
-				this.token = signin.data.attributes.token;
-				this.refreshToken = signin.data.attributes.refresh_token;
-				this.ttl = signin.data.attributes.ttl;
-				this.ttlTime = Math.round((signin.data.attributes.ttl - Date.now()) / 60 / 1000);
-				return 'Refreshed token';
+				await this.getNewCredentials()
 			}
 			return 'Failed to refresh token';
 		} catch (err) {
@@ -385,7 +369,7 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 	setChargerRefresh(device: any) {
 		// Refresh charger status
 		setInterval(async () => {
-			await this.getNewToken(this.refreshToken);
+			await this.getNewToken();
 			this.log('API calls for this polling period %s', this.apiCount);
 			this.apiCount = 0;
 			this.getStatus(device.id);
@@ -405,17 +389,17 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 
 	async startLiveUpdate(device: any) {
 		//check for duplicate call
-		const delta: any = new Date().valueOf() - this.timeStamp;
-		if (delta > 500) {
+		const delta: any = new Date().getTime() - this.timeStamp;
+		const waitTime: number = 500
+		if (delta < waitTime) {
 			//calls within 1/2 sec will be skipped as duplicate
-			this.timeStamp = new Date();
-		} else {
 			this.log.debug('Skipped new live update due to duplicate call, timestamp delta %s ms', delta);
 			return;
+		} else {
+			this.timeStamp = new Date().getTime();
 		}
-		clearInterval(this.lastInterval);
 		//get new token
-		const x: any = await this.getNewToken(this.refreshToken);
+		const x: any = await this.getNewToken();
 		if ((this, this.showUserMessages)) {
 			this.log.info('Starting live update');
 			this.log.info(x);
@@ -423,16 +407,19 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 			this.log.debug('Starting live update');
 			this.log.debug(x);
 		}
-		this.liveUpdate = true;
+
 		const startTime = new Date().getTime(); //live refresh start time
 		if (!this.liveUpdate) {
 			this.log.debug('Live update started');
-		}
 		this.liveUpdate = true;
+		}
+
+		clearInterval(this.lastInterval);
 		const interval = setInterval(async () => {
 			if (new Date().getTime() - startTime > this.liveTimeout * 60 * 1000) {
 				clearInterval(interval);
 				this.liveUpdate = false;
+				this.getStatus(device.id);
 				if (this.showUserMessages) {
 					this.log.info('Live update stopped');
 				} else {
@@ -440,7 +427,6 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 				}
 				return;
 			}
-			this.getStatus(device.id);
 			this.log.debug('API call count %s', this.apiCount);
 		}, this.liveRefresh * 1000);
 		this.lastInterval = interval;
@@ -666,12 +652,10 @@ export class wallboxPlatform implements DynamicPlatformPlugin {
 					this.log.error('%s threw an error at %s!', chargerName, Date().toLocaleString());
 					break;
 				case 5: //Offline':
-					this.log.warn('%s charger offline at %s! This will show as non-responding in Homekit until the connection is restored.',
-						chargerName, new Date(charger.config_data.sync_timestamp * 1000).toLocaleString());
+					this.log.warn(`${chargerName} charger offline at ${new Date(charger.config_data.sync_timestamp * 1000).toLocaleString()}! This will show as non-responding in Homekit until the connection is restored.`);
 					break;
 				case 0: //'Dissconnected':
-					this.log.warn('%s disconnected at %s! This will show as non-responding in Homekit until the connection is restored.',
-						chargerName, new Date(charger.config_data.sync_timestamp * 1000).toLocaleString());
+					this.log.warn(`${chargerName} disconnected at ${new Date(charger.config_data.sync_timestamp * 1000).toLocaleString()}! This will show as non-responding in Homekit until the connection is restored.`);
 					break;
 				}
 				break;
